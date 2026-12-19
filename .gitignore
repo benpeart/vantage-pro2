@@ -1,0 +1,4 @@
+# Personal Home Assistant config, dashboards and secrets: never publish.
+homeassistant/
+__pycache__/
+*.pyc

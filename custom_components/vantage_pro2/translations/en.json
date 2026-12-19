@@ -1,0 +1,62 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Davis Vantage Pro2",
+        "description": "Connect to a WeatherLink IP data logger (or any serial-to-network bridge) attached to the console, using Davis's serial protocol over TCP. The default port is 22222. This only reads data; it never changes console settings.",
+        "data": {
+          "name": "Name",
+          "host": "Host",
+          "port": "Port",
+          "rain_collector": "Rain collector",
+          "scan_interval": "Update interval (seconds)"
+        },
+        "data_description": {
+          "name": "Used for the device name. Give each station its own name if you add more than one.",
+          "host": "IP address or hostname of the logger, e.g. 192.168.1.50. Give the logger a fixed address in your router.",
+          "port": "TCP port of the logger's serial bridge. WeatherLink IP uses 22222.",
+          "rain_collector": "Pick the size of your rain collector's bucket; the console reports tips ('clicks') and this converts them to rainfall. Davis collectors are 0.01 in (US) or 0.2 mm (metric).",
+          "scan_interval": "How often to read the console. The console updates its readings about every 2.5 seconds; faster than 10 seconds is not allowed."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the logger address",
+        "description": "Use this if the logger's IP address or port has changed. Your entities and history are kept.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the logger.",
+          "port": "TCP port of the logger's serial bridge (22222 for WeatherLink IP)."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the logger. Check the address and port, and that nothing else (such as the WeatherLink app) is holding the connection.",
+      "invalid_response": "The device answered but does not look like a Vantage console.",
+      "already_configured": "Another entry already uses this address and port.",
+      "unknown": "Unexpected error. Check the Home Assistant log for details."
+    },
+    "abort": {
+      "already_configured": "This logger is already configured.",
+      "reconfigure_successful": "The logger address was updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vantage Pro2 settings",
+        "description": "Changes take effect immediately; the integration reloads when you submit.",
+        "data": {
+          "rain_collector": "Rain collector",
+          "scan_interval": "Update interval (seconds)"
+        },
+        "data_description": {
+          "rain_collector": "Pick the size of your rain collector's bucket; the console reports tips ('clicks') and this converts them to rainfall. Davis collectors are 0.01 in (US) or 0.2 mm (metric).",
+          "scan_interval": "How often to read the console, 10 to 3600 seconds."
+        }
+      }
+    }
+  }
+}
