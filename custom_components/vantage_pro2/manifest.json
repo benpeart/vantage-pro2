@@ -1,6 +1,9 @@
 {
   "domain": "vantage_pro2",
   "name": "Davis Vantage Pro2",
+  "categories": [
+    "weather_alerts"
+  ],
   "codeowners": [
     "@benpeart"
   ],
