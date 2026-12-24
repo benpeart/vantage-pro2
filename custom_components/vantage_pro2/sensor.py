@@ -223,9 +223,11 @@ SENSORS: tuple[VantageSensorDescription, ...] = (
     VantageSensorDescription(
         key="storm_start", name="Storm start date", device_class=SensorDeviceClass.DATE
     ),
-    _inches("day_et_in", "Evapotranspiration today", optional=True),
-    _inches("month_et_in", "Evapotranspiration this month", optional=True),
-    _inches("year_et_in", "Evapotranspiration this year", optional=True),
+    # The console needs a solar sensor to work out evapotranspiration; without one it
+    # sends 0.00 rather than "no data".
+    _inches("day_et_in", "Evapotranspiration today", optional=True, parent="solar_radiation"),
+    _inches("month_et_in", "Evapotranspiration this month", optional=True, parent="solar_radiation"),
+    _inches("year_et_in", "Evapotranspiration this year", optional=True, parent="solar_radiation"),
     _uv("uv_index", "UV index", optional=True),
     _solar("solar_radiation", "Solar radiation", optional=True),
     VantageSensorDescription(key="forecast_text", name="Console forecast", icon="mdi:weather-partly-cloudy"),
@@ -349,7 +351,7 @@ def _archive_sensors() -> tuple[VantageSensorDescription, ...]:
         a(_wind, "wind_hi", "Wind speed high", True),
         a(_degrees, "wind_hi_dir", "Wind direction of high speed", True),
         a(_degrees, "wind_prevailing_dir", "Wind direction prevailing", True),
-        a(_inches, "et_in", "Evapotranspiration"),
+        a(_inches, "et_in", "Evapotranspiration", parent="solar_radiation"),
         a(_solar, "solar_radiation", "Solar radiation average", parent="solar_radiation"),
         a(_solar, "solar_radiation_hi", "Solar radiation high", parent="solar_radiation"),
         a(_uv, "uv_index", "UV index average", parent="uv_index"),

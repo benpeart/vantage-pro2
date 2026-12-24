@@ -26,6 +26,7 @@ The sensors work with any dashboard. For example, a dashboard built from this in
 - Everything a Vantage station can carry is supported: up to 7 extra temperature and humidity stations,
   4 soil temperature and moisture, 4 leaf temperature and wetness, UV and solar sensors. Their entities
   are created only when the console reports them, so you only see what your station has.
+  Evapotranspiration needs the solar sensor.
 - Month and year highs and lows, location and other technical values are disabled by default; enable the
   ones you want on the device page.
 - Rain is converted using your rain collector size (0.01 in, 0.2 mm or 0.1 mm per click).
