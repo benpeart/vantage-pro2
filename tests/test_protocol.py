@@ -4,6 +4,7 @@ Run:  python -I tests/test_protocol.py            (recorded packets + fake conso
       python -I tests/test_protocol.py <host>     (also hits a real logger)
 """
 import asyncio
+import struct
 import importlib.util
 import pathlib
 import sys
@@ -78,6 +79,18 @@ class Decode(unittest.TestCase):
         self.assertEqual(d["dew_point"], 29)
         self.assertIsNone(d["thsw"])
         self.assertEqual(d["wind_avg_10min"], 0.9)
+        self.assertEqual(d["wind_gust_10min"], 8)  # whole mph, not tenths
+
+    def test_loop2_wind_missing(self):
+        for raw in (0x7FFF, 0xFFFF):
+            pkt = bytearray(LOOP2)
+            for offset in (18, 20, 22):
+                pkt[offset : offset + 2] = raw.to_bytes(2, "little")
+            pkt[-2:] = proto.crc16(bytes(pkt[:-2])).to_bytes(2, "big")
+            d = proto.parse_packet(bytes(pkt))
+            self.assertIsNone(d["wind_avg_10min"])
+            self.assertIsNone(d["wind_avg_2min"])
+            self.assertIsNone(d["wind_gust_10min"])
 
     def test_text(self):
         d = proto.describe(proto.parse_packet(LOOP1))
@@ -85,8 +98,107 @@ class Decode(unittest.TestCase):
         self.assertEqual(d["forecast_text"], "Partly cloudy")
 
 
+def with_crc(data: bytes) -> bytes:
+    return data + proto.crc16(data).to_bytes(2, "big")
+
+
+def hilows_block() -> bytes:
+    """A made-up HILOWS reply: every value dashed except the ones set here."""
+    b = bytearray(b"\xff" * 436)
+
+    def put(offset, value, size=2):
+        b[offset : offset + size] = value.to_bytes(size, "little", signed=value < 0)
+
+    put(0, 29500)  # barometer low today
+    put(14, 1107)  # time of barometer high today
+    put(16, 19, 1)  # wind high today
+    put(47, -55)  # outside temperature low today, -5.5 F
+    put(49, 628)  # outside temperature high today
+    put(53, 1140)
+    put(65, 0x7FFF)  # dew point high today: dashed
+    put(116, 55)  # rain rate high today, clicks per hour
+    put(126 + 7, 140, 1)  # soil temperature 1 low today (50 F)
+    put(276, 40, 1)  # outside humidity low today
+    put(284 + 7, 88, 1)  # extra humidity 7 high today
+    put(356, 12, 1)  # soil moisture 1 high today
+    put(396 + 3, 9, 1)  # leaf wetness 4 high today
+    put(432 + 3, 15, 1)  # leaf wetness 4 high this year
+    return with_crc(bytes(b))
+
+
+def archive_record(day: int, hhmm: int, temp10: int) -> bytes:
+    r = bytearray(52)
+    struct.pack_into("<HH", r, 0, day + 3 * 32 + 25 * 512, hhmm)
+    struct.pack_into("<hhhHHHHHh", r, 4, temp10, temp10 + 10, temp10 - 10, 3, 6, 29900, 0x7FFF, 600, 700)
+    r[22:30] = bytes([40, 80, 5, 17, 14, 4, 255, 2])
+    struct.pack_into("<H", r, 30, 0x7FFF)
+    r[32] = 255
+    return bytes(r)
+
+
+EMPTY_RECORD = b"\xff" * 52
+
+
+class Decode(unittest.TestCase):
+    def test_hilows(self):
+        d = proto.parse_hilows(hilows_block())
+        self.assertEqual(d["barometer_lo_day"], 29.5)
+        self.assertEqual(d["barometer_hi_day_time"], 1107)
+        self.assertEqual(d["wind_speed_hi_day"], 19)
+        self.assertEqual(d["outside_temp_lo_day"], -5.5)
+        self.assertEqual(d["outside_temp_hi_day"], 62.8)
+        self.assertEqual(d["outside_temp_hi_day_time"], 1140)
+        self.assertEqual(d["rain_rate_hi_day_clicks"], 55)
+        self.assertEqual(d["soil_temp_1_lo_day"], 50)
+        self.assertEqual(d["outside_humidity_lo_day"], 40)
+        self.assertEqual(d["extra_humidity_7_hi_day"], 88)
+        self.assertEqual(d["soil_moisture_1_hi_day"], 12)
+        self.assertEqual(d["leaf_wetness_4_hi_day"], 9)
+        self.assertEqual(d["leaf_wetness_4_hi_year"], 15)
+        for dashed in ("dew_point_hi_day", "uv_index_hi_day", "solar_radiation_hi_day", "extra_temp_1_hi_day"):
+            self.assertIsNone(d[dashed], dashed)
+
+    def test_hilows_bad_crc(self):
+        with self.assertRaises(proto.VantageProtocolError):
+            proto.parse_hilows(hilows_block()[:-1] + b"\x00")
+
+    def test_alarms(self):
+        p = bytearray(99)
+        self.assertEqual(proto._alarms(p), [])
+        p[70], p[71], p[72], p[73], p[74], p[75], p[82] = 0x01, 0x02, 0x80, 0x04, 0x04, 0x02, 0x40
+        self.assertEqual(
+            proto._alarms(p),
+            [
+                "Falling barometer trend",
+                "15 minute rain (flash flood)",
+                "Low wind chill",
+                "High UV",
+                "Low outside humidity",
+                "High temperature, extra station 1",
+                "Low soil temperature 1",
+            ],
+        )
+
+    def test_storm_date(self):
+        self.assertEqual(proto._storm_date((12 << 12) | (23 << 7) | 26).isoformat(), "2026-12-23")
+        self.assertIsNone(proto._storm_date(0xFFFF))
+
+    def test_archive_record(self):
+        d = proto.parse_archive_record(archive_record(14, 1530, 535))
+        self.assertEqual(d["archive_time_stamp"].isoformat(), "2025-03-14T15:30:00")
+        self.assertEqual(d["archive_outside_temp"], 53.5)
+        self.assertEqual(d["archive_wind_hi"], 17)
+        self.assertEqual(d["archive_wind_hi_dir"], 315.0)
+        self.assertEqual(d["archive_wind_prevailing_dir"], 90.0)
+        for dashed in ("archive_solar_radiation", "archive_uv_index", "archive_uv_index_hi"):
+            self.assertIsNone(d[dashed], dashed)
+        self.assertIsNone(proto.parse_archive_record(EMPTY_RECORD))
+
+
 class FakeConsole(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.commands: list[bytes] = []
+        self.drop: list[bytes] = []  # commands to ignore once each
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
 
@@ -98,6 +210,11 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
         try:
             while line := await r.readline():
                 cmd = line.strip()
+                if cmd:
+                    self.commands.append(cmd)
+                if cmd in self.drop:
+                    self.drop.remove(cmd)
+                    continue
                 if cmd == b"":
                     w.write(b"\n\r")
                 elif cmd == b"NVER":
@@ -106,6 +223,27 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
                     w.write(b"\x06" + LOOP1)
                     await w.drain()
                     w.write(LOOP2)
+                elif cmd == b"HILOWS":
+                    w.write(b"\x06" + hilows_block())
+                elif cmd == b"RXCHECK":
+                    w.write(b"\n\rOK\n\r 21629 15 0 3204 128\n\r")
+                elif cmd == b"EEBRD 0B 06":
+                    w.write(b"\x06" + with_crc(struct.pack("<hhh", 450, -900, 1000)))
+                elif cmd == b"EEBRD 2B 03":
+                    w.write(b"\x06" + with_crc(bytes([0x10, 1, 30])))
+                elif cmd == b"GETTIME":
+                    w.write(b"\x06" + with_crc(bytes([5, 32, 15, 14, 3, 125])))
+                elif cmd == b"DMPAFT":
+                    w.write(b"\x06")
+                    stamp = await r.readexactly(6)
+                    self.since = struct.unpack("<HH", stamp[:4])
+                    assert proto.crc16(stamp) == 0
+                    w.write(b"\x06" + with_crc(struct.pack("<HH", 1, 2)))
+                    assert await r.readexactly(1) == b"\x06"
+                    records = [archive_record(14, 1400, 100), archive_record(14, 1430, 200),
+                               archive_record(14, 1500, 530), archive_record(14, 1530, 535), EMPTY_RECORD]
+                    w.write(with_crc(b"\x00" + b"".join(records) + bytes(4)))
+                    assert await r.readexactly(1) == b"\x1b"
                 await w.drain()
         except ConnectionError:
             pass
@@ -117,6 +255,51 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d["firmware"], "3.80")
         self.assertEqual(d["outside_temp"], 40.1)
         self.assertEqual(d["altimeter"], 30.037)
+
+    async def test_fetch_extras(self):
+        d = await proto.async_fetch("127.0.0.1", self.port, with_extras=True, with_settings=True)
+        self.assertNotIn("failed_command", d)
+        self.assertEqual(d["outside_temp_hi_day"], 62.8)
+        self.assertEqual(d["rx_packets"], 21629)
+        self.assertEqual(d["rx_crc_errors"], 128)
+        self.assertEqual((d["latitude"], d["longitude"], d["elevation_ft"]), (45.0, -90.0, 1000))
+        self.assertEqual(d["rain_collector_setting"], "0.2 mm")
+        self.assertEqual(d["archive_interval"], 30)
+        self.assertEqual(d["console_clock"].isoformat(), "2025-03-14T15:32:05")
+        self.assertEqual(d["archive_outside_temp"], 53.5)
+        # Asked for records from a few intervals before the console's clock.
+        self.assertEqual(self.since, (14 + 3 * 32 + 25 * 512, 1400))
+
+    async def test_archive_only_when_new(self):
+        first = await proto.async_fetch("127.0.0.1", self.port, with_extras=True, archive_interval=30)
+        self.commands.clear()
+        again = await proto.async_fetch(
+            "127.0.0.1", self.port, with_extras=True, archive_interval=30,
+            last_next_record=first["next_record"],
+        )
+        self.assertNotIn(b"DMPAFT", self.commands)
+        self.assertNotIn("archive_outside_temp", again)
+
+    async def test_dropped_command_is_retried(self):
+        self.drop = [b"GETTIME"]
+        old, proto.EXTRA_TIMEOUT = proto.EXTRA_TIMEOUT, 0.5
+        try:
+            d = await proto.async_fetch("127.0.0.1", self.port, with_extras=True)
+        finally:
+            proto.EXTRA_TIMEOUT = old
+        self.assertNotIn("failed_command", d)
+        self.assertEqual(self.commands.count(b"GETTIME"), 2)
+        self.assertEqual(d["rx_packets"], 21629)
+
+    async def test_unsupported_command_keeps_readings(self):
+        self.drop = [b"HILOWS", b"HILOWS"]
+        old, proto.EXTRA_TIMEOUT = proto.EXTRA_TIMEOUT, 0.5
+        try:
+            d = await proto.async_fetch("127.0.0.1", self.port, with_extras=True)
+        finally:
+            proto.EXTRA_TIMEOUT = old
+        self.assertEqual(d["failed_command"], "HILOWS")
+        self.assertEqual(d["outside_temp"], 40.1)
 
     async def test_refused(self):
         with self.assertRaises(proto.VantageConnectionError):

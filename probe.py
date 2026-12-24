@@ -95,7 +95,7 @@ def decode_loop2(p):
         "barometer_inHg": u16(p, 7) / 1000,
         "wind_avg_10min_mph": u16(p, 18) / 10,
         "wind_avg_2min_mph": u16(p, 20) / 10,
-        "wind_gust_10min_mph": u16(p, 22) / 10,
+        "wind_gust_10min_mph": u16(p, 22),
         "wind_gust_dir_deg": u16(p, 24),
         "dew_point_F": tf(30),
         "heat_index_F": tf(35),

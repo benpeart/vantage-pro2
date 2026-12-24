@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, time, timedelta
 import logging
 from typing import Any
@@ -25,19 +26,10 @@ from .protocol import VantageError, async_fetch
 
 _LOGGER = logging.getLogger(__name__)
 
+RETRY_DELAY = 2  # seconds; the logger drops a read now and then
+MAX_STALE_POLLS = 10  # how long to keep highs/lows etc. the console stops sending
+
 type VantageConfigEntry = ConfigEntry[VantageCoordinator]
-
-# (source key, output key). The click size depends on the rain collector.
-_CLICK_KEYS = {
-    "rain_rate_clicks": "rain_rate",
-    "rain_day_clicks": "rain_day",
-    "rain_month_clicks": "rain_month",
-    "rain_year_clicks": "rain_year",
-    "rain_15min_clicks": "rain_15min",
-    "rain_1h_clicks": "rain_1h",
-    "rain_24h_clicks": "rain_24h",
-}
-
 
 def _hhmm_to_datetime(value: int | None) -> datetime | None:
     if value is None or not 0 <= value % 100 < 60 or not 0 <= value // 100 < 24:
@@ -69,22 +61,52 @@ class VantageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             entry.options.get(CONF_RAIN_COLLECTOR, DEFAULT_RAIN_COLLECTOR)
         ]
         self.firmware: str | None = None
+        self._last: dict[str, Any] = {}  # raw values from earlier polls
+        self._stale_polls = 0
+
+    async def _fetch(self) -> dict[str, Any]:
+        return await async_fetch(
+            self.host,
+            self.port,
+            with_version=self.firmware is None,
+            with_extras=True,
+            with_settings="archive_interval" not in self._last,
+            archive_interval=self._last.get("archive_interval"),
+            last_next_record=self._last.get("archive_next_record"),
+        )
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            raw = await async_fetch(
-                self.host, self.port, with_version=self.firmware is None
-            )
+            try:
+                raw = await self._fetch()
+            except VantageError as err:
+                _LOGGER.debug("Read failed, retrying: %s", err)
+                await asyncio.sleep(RETRY_DELAY)
+                raw = await self._fetch()
         except VantageError as err:
             raise UpdateFailed(str(err)) from err
 
         if (firmware := raw.pop("firmware", None)) is not None:
             self.firmware = firmware
+        if "archive_time_stamp" in raw:
+            raw["archive_next_record"] = raw["next_record"]
 
-        data = dict(raw)
-        for src, dst in _CLICK_KEYS.items():
-            clicks = data.pop(src, None)
-            data[dst] = None if clicks is None else round(clicks * self.click_in, 3)
-        data["sunrise"] = _hhmm_to_datetime(data.get("sunrise"))
-        data["sunset"] = _hhmm_to_datetime(data.get("sunset"))
+        # Values read less often, or missed this time, carry over from earlier polls.
+        self._stale_polls = self._stale_polls + 1 if raw.pop("failed_command", None) else 0
+        if self._stale_polls > MAX_STALE_POLLS:
+            self._last = {}
+        self._last |= raw
+
+        data: dict[str, Any] = {}
+        for key, value in self._last.items():
+            if key.endswith("_clicks"):
+                data[key.removesuffix("_clicks")] = (
+                    None if value is None else round(value * self.click_in, 3)
+                )
+            elif key.endswith("_time") or key in ("sunrise", "sunset"):
+                data[key] = _hhmm_to_datetime(value)
+            elif isinstance(value, datetime):
+                data[key] = value.replace(tzinfo=dt_util.get_default_time_zone())
+            else:
+                data[key] = value
         return data

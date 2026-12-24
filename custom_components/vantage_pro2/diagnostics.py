@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import VantageConfigEntry
 
-TO_REDACT = {CONF_HOST}
+TO_REDACT = {CONF_HOST, "latitude", "longitude", "elevation_ft"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -22,5 +22,8 @@ async def async_get_config_entry_diagnostics(
         "options": dict(entry.options),
         "firmware": coordinator.firmware,
         "last_update_success": coordinator.last_update_success,
-        "data": {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in (coordinator.data or {}).items()},
+        "data": async_redact_data(
+            {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in (coordinator.data or {}).items()},
+            TO_REDACT,
+        ),
     }

@@ -4,22 +4,30 @@ Reads a Davis Vantage Pro2 / Pro2 Plus weather station **locally** through a Wea
 (model 6555 or similar). No cloud account, no WeatherLink subscription.
 
 It speaks the console's documented serial protocol over TCP (port 22222) and is strictly read-only: it
-never changes console settings.
+never changes console settings or stored records.
 
-![All sensors on the Vantage Pro2 device page](docs/images/device-sensors.png)
+![The Vantage Pro2 device page and its sensors](docs/images/device-sensors.png)
 
 The sensors work with any dashboard. For example, a dashboard built from this integration's entities:
 
 ![Current conditions and wind/rain tiles](docs/images/dashboard-now.png)
 
-![24-hour history charts](docs/images/dashboard-history.png)
+![History charts for one day: temperature, wind and pressure](docs/images/dashboard-history.png)
 
 ## Features
 
-- About 30 sensors: outside and inside temperature and humidity, dew point, heat index, wind chill, THSW,
-  wind speed / direction / gusts, rain rate and accumulations, barometric pressure and trend, UV, solar
-  radiation, evapotranspiration, forecast icon, sunrise / sunset, battery status.
-- Optional sensors (extra temperature and humidity, soil, leaf) are created only when the console reports them.
+- Current conditions: outside and inside temperature and humidity, dew point, heat index, wind chill, THSW,
+  wind speed / direction / gusts, rain rate and accumulations, storm start date, barometric pressure and
+  trend, UV, solar radiation, evapotranspiration, forecast, sunrise / sunset, battery status.
+- Highs and lows kept by the console, for today (with the time they happened), this month and this year.
+- A "console alarm" sensor that lists whichever console alarms are active.
+- Averages from the latest archive record, including the prevailing wind direction.
+- Radio reception statistics, barometer calibration and console settings (diagnostic entities).
+- Everything a Vantage station can carry is supported: up to 7 extra temperature and humidity stations,
+  4 soil temperature and moisture, 4 leaf temperature and wetness, UV and solar sensors. Their entities
+  are created only when the console reports them, so you only see what your station has.
+- Month and year highs and lows, location and other technical values are disabled by default; enable the
+  ones you want on the device page.
 - Rain is converted using your rain collector size (0.01 in, 0.2 mm or 0.1 mm per click).
 - Unit conversion follows your Home Assistant unit system.
 

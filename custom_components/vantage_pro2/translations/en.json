@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Davis Vantage Pro2",
-        "description": "Connect to a WeatherLink IP data logger (or any serial-to-network bridge) attached to the console, using Davis's serial protocol over TCP. The default port is 22222. This only reads data; it never changes console settings.",
+        "description": "Connect to a WeatherLink IP data logger (or any serial-to-network bridge) attached to the console, using Davis's serial protocol over TCP. The default port is 22222. This only reads data; it never changes console settings or stored records.",
         "data": {
           "name": "Name",
           "host": "Host",

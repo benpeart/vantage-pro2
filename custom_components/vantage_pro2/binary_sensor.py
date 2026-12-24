@@ -20,7 +20,9 @@ async def async_setup_entry(
     entry: VantageConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([VantageTransmitterBattery(entry.runtime_data)])
+    async_add_entities(
+        [VantageTransmitterBattery(entry.runtime_data), VantageConsoleAlarm(entry.runtime_data)]
+    )
 
 
 class VantageTransmitterBattery(CoordinatorEntity[VantageCoordinator], BinarySensorEntity):
@@ -44,3 +46,24 @@ class VantageTransmitterBattery(CoordinatorEntity[VantageCoordinator], BinarySen
     def extra_state_attributes(self):
         status = self.coordinator.data["tx_battery_status"]
         return {"low_battery_transmitter_ids": [i + 1 for i in range(8) if status & (1 << i)]}
+
+
+class VantageConsoleAlarm(CoordinatorEntity[VantageCoordinator], BinarySensorEntity):
+    """On while any alarm set on the console is sounding."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Console alarm"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator: VantageCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_console_alarm"
+        self._attr_device_info = device_info(coordinator)
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.data["alarms"])
+
+    @property
+    def extra_state_attributes(self):
+        return {"active_alarms": self.coordinator.data["alarms"]}
