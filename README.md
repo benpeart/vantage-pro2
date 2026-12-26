@@ -34,7 +34,7 @@ The sensors work with any dashboard. For example, a dashboard built from this in
 
 ## Installation
 
-Requires Home Assistant 2025.2 or newer (developed and tested on 2026.12).
+Requires Home Assistant 2025.4 or newer (developed and tested on 2026.12).
 
 HACS: add this repository as a custom repository (category **Integration**), install, restart.
 Manual: copy `custom_components/vantage_pro2` to your `config/custom_components/` and restart.

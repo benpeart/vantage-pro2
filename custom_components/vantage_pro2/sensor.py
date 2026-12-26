@@ -116,7 +116,8 @@ def _degrees(key: str, name: str, **kw) -> VantageSensorDescription:
         key=key,
         name=name,
         native_unit_of_measurement=DEGREE,
-        state_class=MEASURE,
+        # A circular mean, so 350 and 10 degrees average to north and not south.
+        state_class=SensorStateClass.MEASUREMENT_ANGLE,
         icon="mdi:compass-outline",
         **kw,
     )
