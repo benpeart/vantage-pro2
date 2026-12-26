@@ -4,6 +4,7 @@ Run:  python -I tests/test_protocol.py            (recorded packets + fake conso
       python -I tests/test_protocol.py <host>     (also hits a real logger)
 """
 import asyncio
+import os
 import struct
 import importlib.util
 import pathlib
@@ -29,7 +30,7 @@ LOOP2 = bytes.fromhex(
 )
 
 
-class Decode(unittest.TestCase):
+class DecodeLoop(unittest.TestCase):
     def test_crc(self):
         self.assertEqual(proto.crc16(LOOP1), 0)
         self.assertEqual(proto.crc16(LOOP2), 0)
@@ -139,7 +140,7 @@ def archive_record(day: int, hhmm: int, temp10: int) -> bytes:
 EMPTY_RECORD = b"\xff" * 52
 
 
-class Decode(unittest.TestCase):
+class DecodeHistory(unittest.TestCase):
     def test_hilows(self):
         d = proto.parse_hilows(hilows_block())
         self.assertEqual(d["barometer_lo_day"], 29.5)
@@ -313,10 +314,16 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
             await proto.async_fetch("127.0.0.1", 1, timeout=2)
 
 
+# Only our own command line counts: under `unittest discover` argv[1] is not a host.
+LIVE_HOST = os.environ.get("VANTAGE_HOST") or (
+    sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else None
+)
+
+
 class Live(unittest.IsolatedAsyncioTestCase):
-    @unittest.skipUnless(len(sys.argv) > 1, "pass a host to test a live logger")
+    @unittest.skipUnless(LIVE_HOST, "pass a host to test a live logger")
     async def test_live(self):
-        d = await proto.async_fetch(sys.argv[1], with_version=True)
+        d = await proto.async_fetch(LIVE_HOST, with_version=True)
         print("\nLIVE:", {k: d[k] for k in ("firmware", "outside_temp", "outside_humidity", "altimeter", "forecast_text")})
         self.assertIsNotNone(d["outside_temp"])
 

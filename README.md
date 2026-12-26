@@ -69,7 +69,15 @@ To publish the data to Weather Underground, pair it with the companion
 
 ## Development
 
-`python tests/test_protocol.py` runs the protocol tests (recorded packets, CRC, decoding). Pass a logger IP, e.g. `python tests/test_protocol.py 192.168.1.50`, to also test against a real logger.
+`python -m unittest discover -s tests` runs everything: decoding of recorded packets, a fake console, value checks, and (when Home Assistant is installed, as in CI) the sensor definitions and unit conversion. Set `VANTAGE_HOST` to also test against a real logger.
+
+To check what a real station is reporting:
+
+```
+python tests/check_station.py 192.168.1.50 --airports KAAA,KBBB
+```
+
+It flags impossible or contradictory readings and, with `--airports` (ICAO codes near the station), compares the last two days with their weather reports. That comparison finds faults the console cannot see itself, such as a wind vane pointing backwards. Add `--since "2026-01-31 18:00"` after a fix to ignore older records. The logger takes one connection at a time, so a busy Home Assistant can make a read fail; run it again.
 
 ## License
 
