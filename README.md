@@ -29,6 +29,7 @@ The sensors work with any dashboard. For example, a dashboard built from this in
   Evapotranspiration needs the solar sensor.
 - Month and year highs and lows, location and other technical values are disabled by default; enable the
   ones you want on the device page.
+- Console settings can be changed from the device page (see [Console settings](#console-settings)).
 - Rain is converted using your rain collector size (0.01 in, 0.2 mm or 0.1 mm per click).
 - Unit conversion follows your Home Assistant unit system.
 
@@ -62,6 +63,25 @@ The Vantage Vue uses the same console protocol and should work, but only a Pro2 
 
 To publish the data to Weather Underground, pair it with the companion
 **Weather Underground PWS Uploader** integration.
+
+## Console settings
+
+The device page has a **Configuration** section for the console itself.
+
+Two switches, both **on** by default, keep the console in step with Home Assistant:
+
+| Switch | What it keeps right |
+|---|---|
+| Set clock from Home Assistant | The clock (corrected when more than 30 seconds out, never within 3 minutes of midnight) and the time zone |
+| Set location from Home Assistant | Latitude and longitude (the console stores tenths of a degree), and elevation if it is more than 100 ft out and you have no barometer offset |
+
+**Daylight saving time** is *Automatic* by default: in American and European time zones the console switches by itself, elsewhere it follows Home Assistant. Choose *On* or *Off* to hold it.
+
+Setting the clock, UTC offset, latitude, longitude or elevation by hand turns the matching switch off, so your value stays.
+
+Also available: wind direction correction, temperature and humidity corrections, the console's display units and clock and date format, rain collector size, the month the rain year starts, and the backlight.
+
+Changing the elevation recalibrates the barometer; an offset you have set is put back. Settings that erase stored data or can cut off the sensors are deliberately left out: archive interval, the clear commands, transmitter IDs and baud rate.
 
 ## Notes
 

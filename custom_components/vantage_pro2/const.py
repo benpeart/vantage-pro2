@@ -23,3 +23,8 @@ RAIN_COLLECTOR_LABELS = {
     "0.1mm": "0.1 mm per click (metric, high resolution)",
 }
 DEFAULT_RAIN_COLLECTOR = "0.01in"
+
+# Settings the integration keeps in step with Home Assistant unless overridden.
+CONF_AUTO_TIME = "auto_time"
+CONF_AUTO_LOCATION = "auto_location"
+CONF_DST_MODE = "dst_mode"

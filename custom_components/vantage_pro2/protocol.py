@@ -1,9 +1,10 @@
 """Davis Vantage Pro2 serial protocol over TCP (WeatherLink IP, port 22222).
 
-Read-only: only wake-up, NVER, LPS, HILOWS, RXCHECK, EEBRD, GETTIME and DMPAFT
-are ever sent, none of which changes anything on the console. Packet layouts are
-from Davis's "Serial Communication Reference Manual" 2.6.1. This module has no
-Home Assistant dependency so it can be tested on its own.
+Reading uses only wake-up, NVER, LPS, HILOWS, RXCHECK, EEBRD, GETTIME and DMPAFT,
+none of which changes anything. ``async_configure`` changes settings, with only
+EEBWR, NEWSETUP, SETTIME, BAR= and LAMPS; none of them erases recorded data.
+Packet layouts are from Davis's "Serial Communication Reference Manual" 2.6.1.
+This module has no Home Assistant dependency so it can be tested on its own.
 
 Keys ending in ``_clicks`` are rain-collector tip counts and keys ending in
 ``_time`` are hhmm integers; the coordinator converts both.
@@ -12,10 +13,22 @@ Keys ending in ``_clicks`` are rain-collector tip counts and keys ending in
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 import logging
 import struct
+import time
 from typing import Any
+
+if __package__:
+    from . import settings
+else:  # loaded on its own by the tests and tools
+    import importlib.util
+    import pathlib
+
+    _spec = importlib.util.spec_from_file_location("vp2_settings", pathlib.Path(__file__).with_name("settings.py"))
+    settings = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(settings)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -406,20 +419,14 @@ async def _rxcheck(reader, writer) -> dict[str, int]:
     return parse_rxcheck(await reader.readuntil(b"\n\r"))
 
 
+async def _eeprom(reader, writer, start: int = 0, length: int = settings.EEPROM_LENGTH) -> bytes:
+    await _command(writer, f"EEBRD {start:02X} {length:02X}\n".encode())
+    return (await _read_block(reader, length + 2))[:-2]
+
+
 async def _settings(reader, writer) -> dict[str, Any]:
     """Station location and configuration from EEPROM."""
-    await _command(writer, b"EEBRD 0B 06\n")
-    location = await _read_block(reader, 8)
-    await _command(writer, b"EEBRD 2B 03\n")
-    setup = await _read_block(reader, 5)
-    return {
-        "latitude": _i16(location, 0) / 10,
-        "longitude": _i16(location, 2) / 10,
-        "elevation_ft": _i16(location, 4),
-        "rain_collector_setting": {0: "0.01 in", 1: "0.2 mm", 2: "0.1 mm"}.get((setup[0] >> 4) & 3),
-        "rain_season_start_month": setup[1],
-        "archive_interval": setup[2],
-    }
+    return settings.decode(await _eeprom(reader, writer))
 
 
 async def _gettime(reader, writer) -> dict[str, Any]:
@@ -608,6 +615,107 @@ async def async_fetch(
         raise VantageConnectionError("Timed out talking to the console") from err
     except (OSError, asyncio.IncompleteReadError) as err:
         raise VantageConnectionError(f"Connection lost: {err}") from err
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+
+
+async def _expect_ack(reader, writer, data: bytes, what: str) -> None:
+    await _command(writer, data)
+    if (await reader.readexactly(1))[0] != ACK:
+        raise VantageProtocolError(f"Console did not accept {what}")
+
+
+def _with_crc(data: bytes) -> bytes:
+    return data + crc16(data).to_bytes(2, "big")
+
+
+async def _set_clock(reader, writer, clock: Callable[[], datetime]) -> None:
+    await _expect_ack(reader, writer, b"SETTIME\n", "SETTIME")
+    await asyncio.sleep(1 - time.time() % 1)  # the console takes whole seconds
+    t = clock()
+    await _expect_ack(
+        reader, writer, _with_crc(bytes([t.second, t.minute, t.hour, t.day, t.month, t.year - 1900])), "the time"
+    )
+
+
+async def _bar(reader, writer, pressure_milli: int, elevation_ft: int) -> None:
+    await _command(writer, f"BAR={pressure_milli} {elevation_ft}\n".encode())
+    await reader.readuntil(b"OK\n\r")
+
+
+async def _loop_data(reader, writer) -> dict[str, Any]:
+    await _command(writer, b"LPS 3 2\n")
+    if (await reader.readexactly(1))[0] != ACK:
+        raise VantageProtocolError("Console did not acknowledge LPS")
+    data: dict[str, Any] = {}
+    for _ in range(2):
+        data.update(parse_packet(await reader.readexactly(PACKET_LEN)))
+    return data
+
+
+async def _set_elevation(reader, writer, feet: int) -> None:
+    """Change the elevation, keeping a barometer offset the user has set."""
+    if not -2000 <= feet <= 15000:
+        raise VantageError(f"Elevation is out of range: {feet}")
+    offset = (await _loop_data(reader, writer))["bar_offset"]
+    await _bar(reader, writer, 0, feet)  # 0 also clears the offset
+    if offset:
+        await asyncio.sleep(3)  # for the reading to reflect the new elevation
+        barometer = (await _loop_data(reader, writer))["barometer"]
+        await _bar(reader, writer, round((barometer + offset) * 1000), feet)
+
+
+async def async_configure(
+    host: str,
+    port: int = 22222,
+    *,
+    changes: dict[str, Any] | None = None,
+    elevation_ft: int | None = None,
+    clock: Callable[[], datetime] | None = None,
+    lamps: bool | None = None,
+    timeout: float = 20.0,
+) -> None:
+    """Change console settings, then read them back to make sure they took.
+
+    ``changes`` maps setting names (see settings.py) to values; ``clock`` returns
+    the local time to set and is called at the moment of sending.
+    """
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except (OSError, asyncio.TimeoutError) as err:
+        raise VantageConnectionError(f"Cannot connect to {host}:{port}: {err}") from err
+
+    try:
+        async with asyncio.timeout(timeout):
+            await _wake(reader, writer)
+            if changes:
+                before = await _eeprom(reader, writer)
+                writes = settings.encode(changes, before)
+                for address, data in writes:
+                    await _expect_ack(reader, writer, f"EEBWR {address:02X} {len(data):02X}\n".encode(), "EEBWR")
+                    await _expect_ack(reader, writer, _with_crc(data), "the setting")
+                if any(address in settings.NEEDS_NEWSETUP for address, _ in writes):
+                    await _expect_ack(reader, writer, b"NEWSETUP\n", "NEWSETUP")
+                    await _resync(reader, writer)  # the console is busy for a moment
+                if writes and settings.encode(changes, await _eeprom(reader, writer)):
+                    raise VantageProtocolError("The console did not keep the new setting")
+            if elevation_ft is not None:
+                await _set_elevation(reader, writer, elevation_ft)
+            if clock is not None:
+                await _set_clock(reader, writer, clock)
+            if lamps is not None:
+                await _command(writer, f"LAMPS {int(lamps)}\n".encode())
+                await reader.readuntil(b"OK\n\r")
+    except (asyncio.TimeoutError, TimeoutError) as err:
+        raise VantageConnectionError("Timed out talking to the console") from err
+    except (OSError, asyncio.IncompleteReadError) as err:
+        raise VantageConnectionError(f"Connection lost: {err}") from err
+    except ValueError as err:
+        raise VantageError(str(err)) from err
     finally:
         writer.close()
         try:

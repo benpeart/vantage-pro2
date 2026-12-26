@@ -140,6 +140,14 @@ def archive_record(day: int, hhmm: int, temp10: int) -> bytes:
 EMPTY_RECORD = b"\xff" * 52
 
 
+def console_eeprom() -> bytearray:
+    """45 N 90 W, 1000 ft, Central time, 0.2 mm collector, 30 minute archive."""
+    e = bytearray(128)
+    struct.pack_into("<hhh", e, 0x0B, 450, -900, 1000)
+    e[0x11], e[0x2A], e[0x2B], e[0x2C], e[0x2D], e[0x33] = 6, 0xFF, 0x50, 1, 30, 0xFF
+    return e
+
+
 class DecodeHistory(unittest.TestCase):
     def test_hilows(self):
         d = proto.parse_hilows(hilows_block())
@@ -207,6 +215,10 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.commands: list[bytes] = []
         self.drop: list[bytes] = []  # commands to ignore once each
+        self.eeprom = console_eeprom()
+        self.loop2 = LOOP2
+        self.clock_set: bytes | None = None
+        self.forgets_writes = False
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
 
@@ -230,15 +242,32 @@ class FakeConsole(unittest.IsolatedAsyncioTestCase):
                 elif cmd == b"LPS 3 2":
                     w.write(b"\x06" + LOOP1)
                     await w.drain()
-                    w.write(LOOP2)
+                    w.write(self.loop2)
                 elif cmd == b"HILOWS":
                     w.write(b"\x06" + hilows_block())
                 elif cmd == b"RXCHECK":
                     w.write(b"\n\rOK\n\r 21629 15 0 3204 128\n\r")
-                elif cmd == b"EEBRD 0B 06":
-                    w.write(b"\x06" + with_crc(struct.pack("<hhh", 450, -900, 1000)))
-                elif cmd == b"EEBRD 2B 03":
-                    w.write(b"\x06" + with_crc(bytes([0x10, 1, 30])))
+                elif cmd.startswith(b"EEBRD "):
+                    start, length = (int(x, 16) for x in cmd.split()[1:])
+                    w.write(b"\x06" + with_crc(bytes(self.eeprom[start : start + length])))
+                elif cmd.startswith(b"EEBWR "):
+                    start, length = (int(x, 16) for x in cmd.split()[1:])
+                    w.write(b"\x06")
+                    data = await r.readexactly(length + 2)
+                    assert proto.crc16(data) == 0
+                    if not self.forgets_writes:
+                        self.eeprom[start : start + length] = data[:-2]
+                    w.write(b"\x06")
+                elif cmd == b"NEWSETUP":
+                    w.write(b"\x06")
+                elif cmd == b"SETTIME":
+                    w.write(b"\x06")
+                    data = await r.readexactly(8)
+                    assert proto.crc16(data) == 0
+                    self.clock_set = data[:6]
+                    w.write(b"\x06")
+                elif cmd.startswith((b"BAR=", b"LAMPS ")):
+                    w.write(b"\n\rOK\n\r")
                 elif cmd == b"GETTIME":
                     w.write(b"\x06" + with_crc(bytes([5, 32, 15, 14, 3, 125])))
                 elif cmd == b"DMPAFT":
