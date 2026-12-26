@@ -335,7 +335,9 @@ def parse_rxcheck(line: bytes) -> dict[str, int]:
     if len(values) != 5:
         raise VantageProtocolError("Unreadable RXCHECK reply")
     keys = ("rx_packets", "rx_missed", "rx_resyncs", "rx_longest_run", "rx_crc_errors")
-    return dict(zip(keys, values))
+    # The console prints these 16 bit counters as signed, and a full day is about
+    # 33,700 packets, so they turn negative late in the evening.
+    return {key: value + 0x10000 if value < 0 else value for key, value in zip(keys, values)}
 
 
 def parse_archive_record(r: bytes) -> dict[str, Any] | None:

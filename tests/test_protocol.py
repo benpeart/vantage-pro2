@@ -179,6 +179,13 @@ class Decode(unittest.TestCase):
             ],
         )
 
+    def test_rxcheck_counters_past_32767(self):
+        d = proto.parse_rxcheck(b" -32767 15 0 -32768 -1\n\r")
+        self.assertEqual(
+            (d["rx_packets"], d["rx_missed"], d["rx_longest_run"], d["rx_crc_errors"]),
+            (32769, 15, 32768, 65535),
+        )
+
     def test_storm_date(self):
         self.assertEqual(proto._storm_date((12 << 12) | (23 << 7) | 26).isoformat(), "2026-12-23")
         self.assertIsNone(proto._storm_date(0xFFFF))
